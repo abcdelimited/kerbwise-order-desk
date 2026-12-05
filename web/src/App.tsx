@@ -11,9 +11,9 @@ interface Order {
   customerName: string
   phone: string
   status: OrderStatus
-  total: number
+  total: number | string
   itemCount: number
-  createdAt: string
+  createdAt: string | number
   channel: string
   version: number
 }
@@ -40,19 +40,33 @@ interface OrdersResponse {
 const API_URL = 'http://localhost:4000'
 const API_KEY = 'desk-demo-key'
 
-const money = (value: number) =>
-  new Intl.NumberFormat('en-GB', {
+const money = (value: number | string) => {
+  const numericValue =
+    typeof value === 'number'
+      ? value
+      : Number(value.replace(/,/g, ''))
+
+  if (!Number.isFinite(numericValue)) {
+    return 'Amount unavailable'
+  }
+
+  return new Intl.NumberFormat('en-GB', {
     style: 'currency',
     currency: 'GBP',
-  }).format(value)
+  }).format(numericValue)
+}
 
-const dateLabel = (value: string) =>
-  new Date(value).toLocaleString('en-GB', {
+const dateLabel = (value: string | number) => {
+  const timestamp =
+    typeof value === 'number' ? value * 1000 : value
+
+  return new Date(timestamp).toLocaleString('en-GB', {
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   })
+}
 
 function App() {
   const [orders, setOrders] = useState<Order[]>([])
@@ -84,9 +98,7 @@ function App() {
   const pageSize = 20
 
   const fetchOrders = useCallback(async (showLoading = false) => {
-    if (showLoading) setLoading(true)
-
-    try {
+     try {
       const params = new URLSearchParams({
         page: String(page),
         pageSize: String(pageSize),
@@ -173,9 +185,13 @@ function App() {
     }
   }, [page, query, status, sort, direction, workspace])
 
-  useEffect(() => {
-    fetchOrders(true)
-  }, [fetchOrders])
+useEffect(() => {
+  const timer = window.setTimeout(() => {
+    void fetchOrders(true)
+  }, 0)
+
+  return () => window.clearTimeout(timer)
+}, [fetchOrders])
 
   // Refresh periodically so new orders appear automatically.
   useEffect(() => {
@@ -187,10 +203,12 @@ function App() {
   }, [fetchOrders])
 
   // Keep an open order synchronised when another team member updates it.
-  useEffect(() => {
-    if (!selectedOrder) return
+    const selectedOrderId = selectedOrder?.id
 
-    const orderId = selectedOrder.id
+    useEffect(() => {
+      if (!selectedOrderId) return
+
+      const orderId = selectedOrderId
     const controller = new AbortController()
 
     const refreshOpenOrder = async () => {
@@ -230,7 +248,7 @@ function App() {
       window.clearInterval(interval)
       controller.abort()
     }
-  }, [selectedOrder?.id])
+  }, [selectedOrderId])
 
   const openOrder = async (id: string) => {
     setDetailLoading(true)
@@ -362,45 +380,107 @@ function App() {
     setPage(1)
   }
 
-  const exportOrders = () => {
-    const headings = [
-      'Order Number',
-      'Customer',
-      'Status',
-      'Total GBP',
-      'Items',
-      'Channel',
-      'Created At',
-    ]
+  const exportOrders = async () => {
+    try {
+      const exportPageSize = 50
 
-    const rows = orders.map(order => [
-      order.number,
-      order.customerName,
-      order.status,
-      order.total.toFixed(2),
-      order.itemCount,
-      order.channel,
-      order.createdAt,
-    ])
+      const params = new URLSearchParams({
+        page: '1',
+        pageSize: String(exportPageSize),
+        sort,
+        dir: direction,
+      })
 
-    const escapeCell = (value: string | number) =>
-      `"${String(value).replace(/"/g, '""')}"`
+      if (query.trim()) params.set('q', query.trim())
 
-    const csv = [headings, ...rows]
-      .map(row => row.map(escapeCell).join(','))
-      .join('\r\n')
+      if (workspace === 'packing') {
+        params.set('status', 'paid')
+      } else if (status !== 'all') {
+        params.set('status', status)
+      }
 
-    const blob = new Blob(['\uFEFF' + csv], {
-      type: 'text/csv;charset=utf-8;',
-    })
+      const fetchPage = async (pageNumber: number): Promise<OrdersResponse> => {
+        params.set('page', String(pageNumber))
 
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `kerbwise-orders-${new Date().toISOString().slice(0, 10)}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+        const response = await fetch(`${API_URL}/orders?${params}`, {
+          headers: { Authorization: `Bearer ${API_KEY}` },
+        })
+
+        if (!response.ok) {
+          throw new Error(`Export failed (${response.status})`)
+        }
+
+        return response.json()
+      }
+
+      const firstPage = await fetchPage(1)
+      const allOrders = [...firstPage.orders]
+      const totalPages = Math.ceil(firstPage.total / exportPageSize)
+
+      for (let currentPage = 2; currentPage <= totalPages; currentPage++) {
+        const data = await fetchPage(currentPage)
+        allOrders.push(...data.orders)
+      }
+
+      if (allOrders.length === 0) {
+        setNotice('There are no orders to export.')
+        return
+      }
+
+      const headings = [
+        'Order Number',
+        'Customer',
+        'Status',
+        'Total GBP',
+        'Items',
+        'Channel',
+        'Created At',
+      ]
+
+      const rows = allOrders.map(order => [
+        order.number,
+        order.customerName,
+        order.status,
+        Number(String(order.total).replace(/,/g, '')).toFixed(2),
+        order.itemCount,
+        order.channel,
+        order.createdAt,
+      ])
+
+      const escapeCell = (value: string | number) => {
+        let text = String(value)
+
+        // Reduce the risk of spreadsheet formula injection.
+        if (/^[=+\-@\t\r]/.test(text)) {
+          text = `'${text}`
+        }
+
+        return `"${text.replace(/"/g, '""')}"`
+      }
+
+      const csv = [headings, ...rows]
+        .map(row => row.map(escapeCell).join(','))
+        .join('\r\n')
+
+      const blob = new Blob(['\uFEFF' + csv], {
+        type: 'text/csv;charset=utf-8;',
+      })
+
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `kerbwise-orders-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+
+      setNotice(`Successfully exported ${allOrders.length} orders.`)
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not export orders.')
+    }
   }
+
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
 
@@ -511,7 +591,14 @@ function App() {
             <div className="error-banner" role="alert">
               <strong>Connection problem</strong>
               <span>{error}</span>
-              <button onClick={() => fetchOrders(true)}>Retry</button>
+              <button
+                onClick={() => {
+                  setLoading(true)
+                  void fetchOrders(true)
+                }}
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -570,7 +657,13 @@ function App() {
                     : 'View and manage incoming orders.'}
                 </p>
               </div>
-              <button className="refresh-button" onClick={() => fetchOrders(true)}>
+              <button
+                className="refresh-button"
+                onClick={() => {
+                  setLoading(true)
+                  void fetchOrders(true)
+                }}
+              >
                 ↻ Refresh
               </button>
             </div>

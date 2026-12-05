@@ -886,10 +886,14 @@ tbody tr:hover {
   }
 
   .navigation {
-    flex-direction: row;
-    margin-top: 13px;
-    overflow-x: auto;
-  }
+  flex-direction: row;
+  margin-top: 13px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
 
   .nav-item {
     white-space: nowrap;
@@ -916,6 +920,7 @@ tbody tr:hover {
   .page-heading {
     gap: 12px;
     align-items: flex-start;
+    flex-wrap: wrap;
   }
 
   .page-heading h1 {
