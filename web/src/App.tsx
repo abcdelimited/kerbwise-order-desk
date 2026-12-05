@@ -72,6 +72,14 @@ function App() {
   const [scanValue, setScanValue] = useState('')
   const [scanLoading, setScanLoading] = useState(false)
   const [scanNotice, setScanNotice] = useState('')
+  const [summaryCounts, setSummaryCounts] = useState({
+  new: 0,
+  paid: 0,
+  fulfilled: 0,
+  cancelled: 0,
+  total: 0,
+})
+  const [workspace, setWorkspace] = useState<'orders' | 'packing'>('orders')
 
   const pageSize = 20
 
@@ -85,9 +93,14 @@ function App() {
         sort,
         dir: direction,
       })
-
+      
       if (query.trim()) params.set('q', query.trim())
-      if (status !== 'all') params.set('status', status)
+
+      if (workspace === 'packing') {
+        params.set('status', 'paid')
+      } else if (status !== 'all') {
+        params.set('status', status)
+      }
 
       const response = await fetch(`${API_URL}/orders?${params}`, {
         headers: { Authorization: `Bearer ${API_KEY}` },
@@ -99,12 +112,66 @@ function App() {
       setOrders(data.orders)
       setTotal(data.total)
       setError('')
+
+            // Fetch complete counts independently of the current page.
+      try {
+        const fetchCount = async (orderStatus?: string) => {
+          const countParams = new URLSearchParams({
+            page: '1',
+            pageSize: '1',
+            sort,
+            dir: direction,
+          })
+
+          if (query.trim()) {
+            countParams.set('q', query.trim())
+          }
+
+          if (orderStatus) {
+            countParams.set('status', orderStatus)
+          }
+
+          const countResponse = await fetch(
+            `${API_URL}/orders?${countParams}`,
+            {
+              headers: { Authorization: `Bearer ${API_KEY}` },
+            }
+          )
+
+          if (!countResponse.ok) {
+            throw new Error('Could not load order counts')
+          }
+
+          const countData: OrdersResponse = await countResponse.json()
+          return countData.total
+        }
+
+        const [newCount, paidCount, fulfilledCount, cancelledCount, allCount] =
+          await Promise.all([
+            fetchCount('new'),
+            fetchCount('paid'),
+            fetchCount('fulfilled'),
+            fetchCount('cancelled'),
+            fetchCount(),
+          ])
+
+        setSummaryCounts({
+          new: newCount,
+          paid: paidCount,
+          fulfilled: fulfilledCount,
+          cancelled: cancelledCount,
+          total: allCount,
+        })
+      } catch {
+        // Keep the order list working even if summary counts fail.
+      }
+
     } catch {
       setError('Unable to connect to the orders API. Check that the server is running on port 4000.')
     } finally {
       if (showLoading) setLoading(false)
     }
-  }, [page, query, status, sort, direction])
+  }, [page, query, status, sort, direction, workspace])
 
   useEffect(() => {
     fetchOrders(true)
@@ -118,6 +185,52 @@ function App() {
 
     return () => window.clearInterval(interval)
   }, [fetchOrders])
+
+  // Keep an open order synchronised when another team member updates it.
+  useEffect(() => {
+    if (!selectedOrder) return
+
+    const orderId = selectedOrder.id
+    const controller = new AbortController()
+
+    const refreshOpenOrder = async () => {
+      try {
+        const response = await fetch(
+          `${API_URL}/orders/${encodeURIComponent(orderId)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${API_KEY}`,
+            },
+            signal: controller.signal,
+          }
+        )
+
+        if (!response.ok) return
+
+        const latestOrder: OrderDetail = await response.json()
+
+        setSelectedOrder(current => {
+          if (!current || current.id !== orderId) return current
+
+          // Only accept the latest version from the server.
+          return latestOrder.version >= current.version
+            ? latestOrder
+            : current
+        })
+      } catch (err) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          console.error('Could not refresh open order:', err)
+        }
+      }
+    }
+
+    const interval = window.setInterval(refreshOpenOrder, 2000)
+
+    return () => {
+      window.clearInterval(interval)
+      controller.abort()
+    }
+  }, [selectedOrder?.id])
 
   const openOrder = async (id: string) => {
     setDetailLoading(true)
@@ -289,13 +402,6 @@ function App() {
     URL.revokeObjectURL(url)
   }
 
-  const counts = {
-    new: orders.filter(order => order.status === 'new').length,
-    paid: orders.filter(order => order.status === 'paid').length,
-    fulfilled: orders.filter(order => order.status === 'fulfilled').length,
-    cancelled: orders.filter(order => order.status === 'cancelled').length,
-  }
-
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
 
   return (
@@ -318,13 +424,31 @@ function App() {
         <div className="nav-label">WORKSPACE</div>
 
         <nav className="navigation" aria-label="Main navigation">
-          <a className="nav-item active" href="#orders">
+          <a
+            className={`nav-item ${workspace === 'orders' ? 'active' : ''}`}
+            href="#orders"
+            onClick={event => {
+              event.preventDefault()
+              setWorkspace('orders')
+              setPage(1)
+            }}
+          >
             <span>▦</span> Orders
             <span className="nav-count">{total}</span>
           </a>
-          <a className="nav-item" href="#packing">
+
+          <a
+            className={`nav-item ${workspace === 'packing' ? 'active' : ''}`}
+            href="#packing"
+            onClick={event => {
+              event.preventDefault()
+              setWorkspace('packing')
+              setPage(1)
+            }}
+          >
             <span>□</span> Packing desk
           </a>
+
           <a className="nav-item" href="#customers">
             <span>♙</span> Customers
           </a>
@@ -371,8 +495,12 @@ function App() {
           <div className="page-heading">
             <div>
               <div className="eyebrow">FERN & THISTLE / HACKNEY</div>
-              <h1>Orders</h1>
-              <p>Manage, pack and track your shop's orders.</p>
+              <h1>{workspace === 'packing' ? 'Packing desk' : 'Orders'}</h1>
+              <p>
+                {workspace === 'packing'
+                  ? 'Paid orders waiting to be packed.'
+                  : "Manage, pack and track your shop's orders."}
+              </p>
             </div>
             <button className="export-button" onClick={exportOrders}>
               <span>↓</span> Export CSV
@@ -400,40 +528,47 @@ function App() {
                 <span>New orders</span>
                 <span className="summary-icon blue">↗</span>
               </div>
-              <strong>{counts.new}</strong>
+              <strong>{summaryCounts.new}</strong>
               <small>Awaiting attention</small>
             </div>
+
             <div className="summary-card">
               <div className="summary-top">
                 <span>Paid orders</span>
                 <span className="summary-icon purple">£</span>
               </div>
-              <strong>{counts.paid}</strong>
+              <strong>{summaryCounts.paid}</strong>
               <small>Ready to be packed</small>
             </div>
+
             <div className="summary-card">
               <div className="summary-top">
                 <span>Fulfilled</span>
                 <span className="summary-icon green">✓</span>
               </div>
-              <strong>{counts.fulfilled}</strong>
+              <strong>{summaryCounts.fulfilled}</strong>
               <small>Packed and completed</small>
             </div>
+
             <div className="summary-card">
               <div className="summary-top">
                 <span>Total orders</span>
                 <span className="summary-icon orange">▦</span>
               </div>
-              <strong>{total}</strong>
-              <small>Matching your filters</small>
+              <strong>{summaryCounts.total}</strong>
+              <small>All orders in shop</small>
             </div>
           </div>
 
           <section className="orders-panel">
             <div className="panel-heading">
               <div>
-                <h2>All orders</h2>
-                <p>View and manage incoming orders.</p>
+                <h2>{workspace === 'packing' ? 'Ready to pack' : 'All orders'}</h2>
+                <p>
+                  {workspace === 'packing'
+                    ? 'These orders have been paid and are awaiting packing.'
+                    : 'View and manage incoming orders.'}
+                </p>
               </div>
               <button className="refresh-button" onClick={() => fetchOrders(true)}>
                 ↻ Refresh
