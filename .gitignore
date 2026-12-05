@@ -1,0 +1,17 @@
+﻿# Dependencies and build output
+node_modules/
+web/node_modules/
+web/dist/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and local files
+*.log
+browser-log.txt
+
+# Operating system files
+.DS_Store
+Thumbs.db
