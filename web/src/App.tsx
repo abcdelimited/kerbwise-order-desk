@@ -484,6 +484,55 @@ function App() {
               </table>
             </div>
 
+            <div className="mobile-order-list">
+              {loading ? (
+                <div className="mobile-empty-state">Loading orders...</div>
+              ) : orders.length === 0 ? (
+                <div className="mobile-empty-state">
+                  No orders found. Try changing your search or filters.
+                </div>
+              ) : (
+                orders.map(order => (
+                  <article className="mobile-order-card" key={order.id}>
+                    <div className="mobile-order-card-top">
+                      <div>
+                        <strong className="mobile-order-number">
+                          #{order.number}
+                        </strong>
+                        <span className="mobile-order-customer">
+                          {order.customerName}
+                        </span>
+                      </div>
+
+                      <span className={`status status-${order.status}`}>
+                        <span className="status-dot" />
+                        {order.status}
+                      </span>
+                    </div>
+
+                    <div className="mobile-order-meta">
+                      <span>{order.itemCount} items</span>
+                      <span>{order.channel}</span>
+                      <span>{dateLabel(order.createdAt)}</span>
+                    </div>
+
+                    <div className="mobile-order-card-bottom">
+                      <strong className="mobile-order-total">
+                        {money(order.total)}
+                      </strong>
+
+                      <button
+                        className="mobile-order-open"
+                        onClick={() => openOrder(order.id)}
+                      >
+                        View order →
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+
             <footer className="pagination">
               <span>
                 Showing {total === 0 ? 0 : (page - 1) * pageSize + 1}–
