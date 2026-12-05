@@ -69,6 +69,9 @@ function App() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
   const [notice, setNotice] = useState('')
+  const [scanValue, setScanValue] = useState('')
+  const [scanLoading, setScanLoading] = useState(false)
+  const [scanNotice, setScanNotice] = useState('')
 
   const pageSize = 20
 
@@ -136,6 +139,59 @@ function App() {
     }
   }
 
+    const scanOrder = async () => {
+    const scannedNumber = scanValue.trim().replace(/^#/, '')
+
+    if (!scannedNumber) {
+      setScanNotice('Scan or enter an order number first.')
+      return
+    }
+
+    if (!/^\d+$/.test(scannedNumber)) {
+      setScanNotice('Invalid order number. Please scan or enter the numbers only.')
+      return
+    }
+
+    setScanLoading(true)
+    setScanNotice('')
+
+    try {
+      const params = new URLSearchParams({
+        q: scannedNumber,
+        page: '1',
+        pageSize: '50',
+      })
+
+      const response = await fetch(`${API_URL}/orders?${params}`, {
+        headers: { Authorization: `Bearer ${API_KEY}` },
+      })
+
+      if (!response.ok) {
+        throw new Error('Could not search for this order.')
+      }
+
+      const data: OrdersResponse = await response.json()
+
+      const matchingOrder = data.orders.find(
+        order => String(order.number) === scannedNumber
+      )
+
+        if (!matchingOrder) {
+        setScanNotice(`Order #${scannedNumber} was not found.`)
+        return
+      }
+
+      setScanValue('')
+      await openOrder(matchingOrder.id)
+    } catch (err) {
+      setScanNotice(
+        err instanceof Error ? err.message : 'Scanner lookup failed.'
+      )
+    } finally {
+      setScanLoading(false)
+    }
+  }
+
   const updateStatus = async (order: OrderDetail) => {
     if (order.status !== 'paid') return
 
@@ -145,7 +201,7 @@ function App() {
     if (!confirmed) return
 
     setActionLoading(true)
-    setNotice('')
+    setScanNotice('')
 
     try {
       const response = await fetch(
@@ -385,6 +441,43 @@ function App() {
             </div>
 
             <div className="toolbar">
+              <form
+                className="scanner-box"
+                onSubmit={event => {
+                  event.preventDefault()
+                  void scanOrder()
+                }}
+              >
+                <span aria-hidden="true">▦</span>
+
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="Scan order number and press Enter..."
+                  value={scanValue}
+                  onChange={event => setScanValue(event.target.value)}
+                  aria-label="Scan or enter an order number"
+                />
+
+                <button type="submit" disabled={scanLoading}>
+                  {scanLoading ? 'Finding...' : 'Find order'}
+                </button>
+              </form>
+
+              {scanNotice && (
+                <div className="scanner-notice" role="status">
+                  <span>{scanNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setScanNotice('')}
+                    aria-label="Dismiss scanner message"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               <div className="search-box">
                 <span>⌕</span>
                 <input
